@@ -468,6 +468,9 @@ th.ctlc,td.ctlc{background:var(--lav-t)}
 .dmini{display:inline-flex;gap:3px;vertical-align:middle;margin-left:4px}
 .dmini i{width:9px;height:9px;border-radius:3px;background:var(--line)}
 .dmini i.on{background:var(--ok)}
+
+.act.lateb{border-style:dashed}
+.act.lateb .lbtn{display:inline-block;margin-top:6px;padding:5px 11px;border-radius:99px;background:var(--cd);color:var(--card);font-size:12.5px;font-weight:700}
 </style>
 </head>
 <body>
@@ -525,7 +528,7 @@ const ENCONTROS={
   7:["2026-12-05","2026-12-07"]
 };
 // Vencedores das semanas de controle, definidos pela liderança
-const VENC_MANUAL={1:"seg_diogo",2:"sab_vanessa"};
+const VENC_MANUAL={1:"seg_diogo",2:"sab_vanessa",3:"seg_juliana-pinho"};
 const compLbl="Semanas "+W[0]+" a "+W[W.length-1];
 const ST=PESSOAS.map(([t,s,n],i)=>({id:t+"_"+s,n,t:t==="seg"?"Segunda":"Sábado",c:CORES[i%6]}));
 const $=id=>document.getElementById(id);
@@ -795,6 +798,20 @@ function marcarDia(it,k,marcar){
   });
 }
 
+async function lancarEncontroAtrasado(w){
+  const ed=encLbl(TURMA[me],w);
+  if(!confirm(`O encontro ao vivo da sua turma na Semana ${w} foi ${ed}.\n\nLançando agora, o registro fica FORA DO PRAZO (depois do dia do encontro). Os pontos entram na Semana ${w}.\n\nDeseja lançar mesmo assim?`))return;
+  try{
+    const {data:r,error}=await sb.rpc("sementes_lancar_encontro",{p_id:me,p_token:sess&&sess.token,p_semana:w});
+    if(error)throw error;
+    data[me]=r.dados;lastSave[me]=Date.now();await carregarEventos();
+    const dl=diaBR(r.criado_em),ok=dl===encDia(TURMA[me],w);
+    toast(ok?`✅ Encontro lançado no prazo · ${dataH(r.criado_em)}`:`⚠️ Encontro da Semana ${w} lançado FORA DO PRAZO · ${dataH(r.criado_em)}`,!ok,4500);render();
+  }catch(e){const msg=(e&&e.message)||"";
+    if(msg.includes("ACESSO_EXPIRADO")){toast("Seu acesso expirou. Entre de novo com sua senha.",true);setTimeout(sair,1200);return}
+    toast(msg&&!/fetch|network|Failed/i.test(msg)?msg:"Não salvou. Confira a internet e tente de novo.",true,4000)}
+}
+
 function lancar(item,marcar){
   const w=wk,before=pts(me,w),old=get(me),d={...old};
   if(item==="complementar")d["c"+w]=marcar?1:0;
@@ -809,7 +826,9 @@ function lancar(item,marcar){
       if(error)throw error;
       data[me]=r.dados;lastSave[me]=Date.now();
       await carregarEventos();
-      toast(marcar?`✓ Lançado na Semana ${r.semana} · ${dataH(r.criado_em)}`:"Lançamento desfeito",false,marcar?3200:1500);
+      if(marcar&&item==="encontro"){const ed=encDia(TURMA[me],r.semana),dl=diaBR(r.criado_em);
+        toast(dl===ed?`✅ Encontro lançado NO PRAZO (no dia do encontro) · ${dataH(r.criado_em)}`:`⚠️ Encontro lançado FORA DO PRAZO (${dl<ed?"antes":"depois"} do dia do encontro, ${encLbl(TURMA[me],r.semana)}) · ${dataH(r.criado_em)}`,dl!==ed,4500)}
+      else toast(marcar?`✓ Lançado na Semana ${r.semana} · ${dataH(r.criado_em)}`:"Lançamento desfeito",false,marcar?3200:1500);
       if(r.semana!==w)wk=r.semana;
       render();
     }catch(e){
@@ -884,8 +903,10 @@ function renderAluna(){
   }else if(closed(wk)){
     h+=`<section class="card ${p===10?"full":""}"><div class="wk">${ring}
       <div style="min-width:0"><div class="lbl">Semana ${wk} · ${wLbl(wk)}</div><div class="h2">${p===10?"Semana completa! 🎉":fmt(p)+" de 10 sementes"}</div>${isCtrl(wk)?'<span class="chip lav">🕒 Semana de controle</span>':'<span class="chip blush">🔒 Semana encerrada</span>'}</div></div>${seeds}
-      <div class="tip">${isCtrl(wk)?`<b>Esta semana é de controle</b>: os pontos somam no seu total, mas o ganhador da semana foi definido pela liderança. Registre as atividades que você fez nesta semana com o <b>dia e a hora</b> em que fez cada uma.`:`Esta semana terminou em ${dm(wFim(wk))}, então não dá mais para lançar nela.`}${!isCtrl(wk)&&sa>=2&&sa<=7?` O que você lançar hoje conta na <b>Semana ${sa}</b>.`:""}</div>
-      ${ACT.map((a,i)=>{const d=m[i]==="1";if(usaDias(wk,a[3]))return cardDias(a,wk,false);return `<div class="act ro ${a[2]} ${d?"done":"off"}"><span class="bub">${d?"✓":a[0]}</span><span class="tx">${a[1]}${quando(a[3])}${infBtn(a[3])}</span><span class="pt">${d?"+2,5 🌱":"0"}</span></div>`}).join("")}
+      <div class="tip">${!isCtrl(wk)&&wk>=3&&mk(me,wk)[1]!=="1"?"Você ainda pode lançar o <b>encontro ao vivo</b> desta semana, mas fica <b>fora do prazo</b>. ":""}${isCtrl(wk)?`<b>Esta semana é de controle</b>: os pontos somam no seu total, mas o ganhador da semana foi definido pela liderança. Registre as atividades que você fez nesta semana com o <b>dia e a hora</b> em que fez cada uma.`:`Esta semana terminou em ${dm(wFim(wk))}, então não dá mais para lançar nela.`}${!isCtrl(wk)&&sa>=2&&sa<=7?` O que você lançar hoje conta na <b>Semana ${sa}</b>.`:""}</div>
+      ${ACT.map((a,i)=>{const d=m[i]==="1";if(usaDias(wk,a[3]))return cardDias(a,wk,false);
+        if(a[3]==="encontro"&&!d&&!isCtrl(wk)&&wk>=3&&wk<=7)return `<button class="act ${a[2]} lateb" data-late="${wk}"><span class="bub">${a[0]}</span><span class="tx">${a[1]}<small class="when"><span class="late">⚠️ Encontro foi ${encLbl(TURMA[me],wk)}. Lançar agora fica fora do prazo.</span></small><span class="lbtn">＋ Lançar mesmo atrasado</span></span><span class="pt">+2,5</span></button>`;
+        return `<div class="act ro ${a[2]} ${d?"done":"off"}"><span class="bub">${d?"✓":a[0]}</span><span class="tx">${a[1]}${quando(a[3])}${infBtn(a[3])}</span><span class="pt">${d?"+2,5 🌱":"0"}</span></div>`}).join("")}
       ${cs||(isCtrl(wk)&&n===3)?`<div class="act ro blush ${cs?"done":"off"}"><span class="bub">${cs?"✓":"📚"}</span><span class="tx">Leitura complementar${quando("complementar")}${infBtn("complementar")}</span><span class="pt">${cs?"+2,5 🌱":"0"}</span></div>`:""}
       ${isCtrl(wk)&&n!==3&&!cs?'<div class="mu" style="margin-top:10px">📚 A leitura complementar aparece aqui quando houver 3 das 4 atividades registradas.</div>':""}
       ${sa<=7?`<button class="btn" data-w="${saC()}">Ir para a semana atual (Semana ${saC()})</button>`:""}</section>`;
@@ -926,6 +947,7 @@ function renderAluna(){
       if(ed&&hj!==ed&&!confirm(`O encontro ao vivo da sua turma ${hj<ed?"é":"foi"} ${encLbl(TURMA[me],wk)}. Lançar hoje fica FORA DO PRAZO. Deseja lançar mesmo assim?`))return}
     lancar(ACT[i][3],marcar)});
   document.querySelectorAll("button.act[data-c]").forEach(c=>c.onclick=()=>lancar("complementar",!comp(me,wk)));
+  document.querySelectorAll("button.act[data-late]").forEach(b=>b.onclick=()=>lancarEncontroAtrasado(+b.dataset.late));
   document.querySelectorAll("button.dchk[data-dia]").forEach(b=>b.onclick=()=>{const it=b.dataset.dit,k=+b.dataset.dia;marcarDia(it,k,diasS(me,wk,it)[k-1]!=="1")});
 }
 
@@ -1018,14 +1040,14 @@ const relTxt=ms=>ms==null?"":ms<0?durTxt(-ms)+" antes do dia do encontro":ms<864
 const conclTxt=c=>!c?"":c.t==null?"horário não registrado":(c.aprox?"≈ ":"")+dataH(c.t)+" · "+relTxt(c.rel);
 const wStatus=w=>{const sa=semanaAtual();return w<sa?"fim":w===sa?"andamento":"futura"};
 function destaque(w){
-  if(isCtrl(w)&&VENC_MANUAL[w]){const g=ST.find(x=>x.id===VENC_MANUAL[w]);if(g){const p=pts(g.id,w);
+  if(VENC_MANUAL[w]){const g=ST.find(x=>x.id===VENC_MANUAL[w]);if(g){const p=pts(g.id,w);
     return `<div class="card dest"><div class="dh"><div class="lbl">⭐ Destaque da Semana ${w} · ${wLbl(w)}</div><span class="dst fim">🏆 Semana encerrada</span></div>
     <div class="dwin"><div class="dav ${g.c}"><span class="crown">👑</span>${ini(g.n)}<i class="sp1">✦</i><i class="sp2">✦</i><i class="sp3">✦</i></div>
       <div class="dtag">Ganhador(a) da semana</div>
       <div class="dname">${g.n}</div><div class="mu">${g.t==="Segunda"?"Turma de segunda":"Turma de sábado"}</div>
-      <div class="dstats">${p?`<span><b>${fmt(p)}</b>/10 sementes</span>`:""}<span>🕒 Semana de controle</span></div>
+      <div class="dstats">${p?`<span><b>${fmt(p)}</b>/10 sementes</span>`:""}${isCtrl(w)?"<span>🕒 Semana de controle</span>":""}</div>
       <div class="dprize">🎁 ${PR[w-1]}</div></div>
-    <div class="dcrit">📌 Ganhador(a) definido(a) pela liderança. A Semana ${w} é de controle: os pontos dela somam no ranking geral.</div>
+    <div class="dcrit">📌 Ganhador(a) definido(a) pela liderança.${isCtrl(w)?` A Semana ${w} é de controle: os pontos dela somam no ranking geral.`:""}</div>
     <button class="pill dcopy" data-copy="${w}">📋 Copiar texto para o WhatsApp</button></div>`}}
   if(isCtrl(w)){const inf=fil().filter(s=>contrib(s.id,w).some(x=>x.e&&x.e.horario_informado)).length,com=fil().filter(s=>pts(s.id,w)>0).length;
     return `<div class="card dest vazio"><div class="dh"><div class="lbl">Semana ${w} · ${wLbl(w)}</div><span class="dst futura">🕒 Semana de controle</span></div><div class="dvz"><div style="font-size:42px">🕒</div><div class="h2">Semana de controle</div><div class="mu">Os pontos desta semana somam no ranking geral. Nesta semana os alunos registram as atividades com o dia e a hora em que fizeram, só para controle.<br><b style="color:var(--tx)">${inf} de ${com}</b> pessoas com registros já informaram o dia e a hora.</div><button class="pill" data-v="H" style="margin-top:12px;box-shadow:none">Ver no histórico</button></div></div>`}
@@ -1048,10 +1070,10 @@ function destaque(w){
 }
 function galeria(){
   return `<div class="card"><div class="lbl">Galeria</div><div class="h2">Ganhadores por semana</div><div class="mu">Toque em uma semana para ver o destaque.</div>
-  <div class="gal">${W.map(w=>{const g=isCtrl(w)?null:classif(w)[0],st=wStatus(w);if(isCtrl(w)){const v=VENC_MANUAL[w]&&ST.find(x=>x.id===VENC_MANUAL[w]);return v?`<button class="gw fim ${w===ref()?"on":""}" data-gw="${w}"><span class="gs">S${w} 🕒</span><span class="av ${v.c}">${ini(v.n)}</span><b>${v.n.split(" ")[0]}</b><span class="mu">controle</span></button>`:`<button class="gw ctl ${w===ref()?"on":""}" data-gw="${w}"><span class="gs">S${w}</span><span class="gvz">🕒</span><span class="mu">controle</span></button>`}return `<button class="gw ${w===ref()?"on":""} ${st}" data-gw="${w}"><span class="gs">S${w}</span>${g?`<span class="av ${g.s.c}">${ini(g.s.n)}</span><b>${g.s.n.split(" ")[0]}</b><span class="mu">${fmt(g.pp)}/10</span>`:`<span class="gvz">${st==="futura"?"🔒":"🌱"}</span><span class="mu">${st==="futura"?"em breve":"—"}</span>`}${st==="andamento"&&g?'<span class="gl">ao vivo</span>':""}</button>`}).join("")}</div></div>`;
+  <div class="gal">${W.map(w=>{const g=isCtrl(w)?null:classif(w)[0],st=wStatus(w);if(!isCtrl(w)&&VENC_MANUAL[w]){const v=ST.find(x=>x.id===VENC_MANUAL[w]);if(v)return `<button class="gw fim ${w===ref()?"on":""}" data-gw="${w}"><span class="gs">S${w}</span><span class="av ${v.c}">${ini(v.n)}</span><b>${v.n.split(" ")[0]}</b><span class="mu">${fmt(pts(v.id,w))}/10</span></button>`}if(isCtrl(w)){const v=VENC_MANUAL[w]&&ST.find(x=>x.id===VENC_MANUAL[w]);return v?`<button class="gw fim ${w===ref()?"on":""}" data-gw="${w}"><span class="gs">S${w} 🕒</span><span class="av ${v.c}">${ini(v.n)}</span><b>${v.n.split(" ")[0]}</b><span class="mu">controle</span></button>`:`<button class="gw ctl ${w===ref()?"on":""}" data-gw="${w}"><span class="gs">S${w}</span><span class="gvz">🕒</span><span class="mu">controle</span></button>`}return `<button class="gw ${w===ref()?"on":""} ${st}" data-gw="${w}"><span class="gs">S${w}</span>${g?`<span class="av ${g.s.c}">${ini(g.s.n)}</span><b>${g.s.n.split(" ")[0]}</b><span class="mu">${fmt(g.pp)}/10</span>`:`<span class="gvz">${st==="futura"?"🔒":"🌱"}</span><span class="mu">${st==="futura"?"em breve":"—"}</span>`}${st==="andamento"&&g?'<span class="gl">ao vivo</span>':""}</button>`}).join("")}</div></div>`;
 }
 function textoDestaque(w){
-  if(isCtrl(w)){const g=VENC_MANUAL[w]&&ST.find(x=>x.id===VENC_MANUAL[w]);if(!g)return "";
+  if(isCtrl(w)||VENC_MANUAL[w]){const g=VENC_MANUAL[w]&&ST.find(x=>x.id===VENC_MANUAL[w]);if(!g)return "";
     return `🌱 *Desafio das Sementes · Tenda do Encontro*\n⭐ *Destaque da Semana ${w}* (${wLbl(w)})\n\n🏆 Ganhador(a): *${g.n}*\n🎁 Prêmio: ${PR[w-1]}\n\nParabéns! Continue plantando 🌳`}
   const cl=classif(w),g=cl[0];if(!g)return "";
   const st=wStatus(w);
@@ -1173,7 +1195,7 @@ function vR(){
     const c=$("csv");if(c)c.onclick=()=>baixarCSV("ranking-sementes.csv",["Aluno;Turma;"+W.map(w=>"S"+w+(isCtrl(w)?" (controle)":"")).join(";")+";Total",...rows.map(r=>[r.s.n,r.s.t,...W.map(w=>csvN(pts(r.s.id,w))),csvN(r.p)].join(";"))]);
   };
   let h=`<div class="chips">${["geral",...W].map(w=>`<button data-k="${w}" class="${w==rWk?"on":""}">${w==="geral"?"🏆 Geral":"Semana "+w+(isCtrl(w)?" 🕒":"")}</button>`).join("")}</div>
-  <div class="card"><div class="lbl">${rWk==="geral"?`Ranking geral · ${compLbl} · máx. ${MAXT}`:`Ranking da semana ${rWk} · ${wLbl(rWk)} · máx. 10`}</div><div class="h2">${rWk!=="geral"&&isCtrl(rWk)?"Semana de controle":"Classificação"}</div>
+  <div class="card"><div class="lbl">${rWk==="geral"?`Ranking geral · ${compLbl} · máx. ${MAXT}`:`Ranking da semana ${rWk} · ${wLbl(rWk)} · máx. 10`}</div><div class="h2">${rWk!=="geral"&&isCtrl(rWk)?"Semana de controle":"Classificação"}</div>${rWk!=="geral"&&VENC_MANUAL[rWk]?`<div class="prz butter">🏆 Ganhador(a) da semana definido(a) pela liderança: <b>${(ST.find(x=>x.id===VENC_MANUAL[rWk])||{}).n}</b></div>`:""}
   ${rWk!=="geral"&&isCtrl(rWk)?`<div class="dwarn" style="margin:8px 0">🕒 Semana de controle: os pontos somam no ranking geral; o ganhador da semana foi definido pela liderança.</div>`:""}
   <div class="prz ${rWk==="geral"?"butter":"peach"}">${rWk==="geral"?"🥇 1º lugar: 50% de desconto · 🥈 2º lugar: 50% para presentear alguém":"🎁 "+PR[rWk-1]}</div>
   <div class="mu" style="margin-bottom:6px">${rWk==="geral"?"":`Ordem: maior pontuação <b>no prazo</b> (encontro ao vivo lançado no dia: sáb ${encLbl("Sábado",rWk)} · seg ${encLbl("Segunda",rWk)}); no empate, quem completou mais cedo em relação ao dia do encontro da própria turma (⏱). `}Toque em um nome para ver os lançamentos que formam a pontuação.</div><table><tr><th></th><th>Aluno</th><th class="n">Sementes</th></tr>`;
