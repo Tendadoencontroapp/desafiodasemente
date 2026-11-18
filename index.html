@@ -471,6 +471,10 @@ th.ctlc,td.ctlc{background:var(--lav-t)}
 
 .act.lateb{border-style:dashed}
 .act.lateb .lbtn{display:inline-block;margin-top:6px;padding:5px 11px;border-radius:99px;background:var(--cd);color:var(--card);font-size:12.5px;font-weight:700}
+
+.dchk.hoje{box-shadow:0 0 0 2px var(--cd)}
+.dchk.adi{border-color:var(--bad)!important}.dchk.adi b{background:var(--bad)!important;border-color:var(--bad)!important}
+.dchk.atr b{background:var(--mid)!important;border-color:var(--mid)!important}
 </style>
 </head>
 <body>
@@ -528,7 +532,7 @@ const ENCONTROS={
   7:["2026-12-05","2026-12-07"]
 };
 // Vencedores das semanas de controle, definidos pela liderança
-const VENC_MANUAL={1:"seg_diogo",2:"sab_vanessa",3:"seg_juliana-pinho"};
+const VENC_MANUAL={1:"seg_diogo",2:"sab_vanessa",3:"seg_juliana-pinho",4:"seg_juliana-pinho"};
 const compLbl="Semanas "+W[0]+" a "+W[W.length-1];
 const ST=PESSOAS.map(([t,s,n],i)=>({id:t+"_"+s,n,t:t==="seg"?"Segunda":"Sábado",c:CORES[i%6]}));
 const $=id=>document.getElementById(id);
@@ -587,13 +591,28 @@ const diaBR=t=>isoBR(t).slice(0,10);
 const encIni=(turma,w)=>{const d=encDia(turma,w);return d?new Date(d+"T00:00:00-03:00").getTime():null};
 // encontro ao vivo: "dia" | "antes" | "depois" (null = sem horário)
 const encSt=e=>{const t=tEv(e);if(t==null)return null;const d=encDia(TURMA[e.participante],e.semana),x=diaBR(t);return x===d?"dia":x<d?"antes":"depois"};
+// Cronograma diário: Dia 1 = terça (1º dia da semana) ... Dia 7 = segunda (último dia)
+// true = o check do Dia N só vale se for feito EXATAMENTE no dia N; false = vale no dia N ou depois (até o Dia 7)
+const DIA_RIGOROSO=false;
+const diaData=(w,k)=>isoBR(wIni(w).getTime()+3*36e5+(k-1)*864e5).slice(0,10);
+const diaLbl=(w,k)=>{const x=new Date(diaData(w,k)+"T12:00:00-03:00");return fmtD(x,{weekday:"short"}).replace(".","")+", "+fmtD(x,{day:"2-digit",month:"2-digit"})};
+// situação de um check diário: "dia" | "adiantado" | "atrasado"
+const diaSt=e=>{if(!e||!e.criado_em||!e.dia)return null;const d=diaBR(e.criado_em),dd=diaData(e.semana,e.dia);return d===dd?"dia":d<dd?"adiantado":"atrasado"};
+// leitura/atividade concluída respeitando o cronograma diário?
+function cronoOk(e){
+  if(!e||isCtrl(e.semana)||e.semana<DIA_DESDE||!DIARIO.includes(e.item))return true;
+  const ult={};for(const x of ev)if(x.participante===e.participante&&x.semana===e.semana&&x.item===e.item+"_dia"&&x.id<=e.id&&(!ult[x.dia]||x.id>ult[x.dia].id))ult[x.dia]=x;
+  return Object.values(ult).every(x=>{if(!x.marcado)return true;const st=diaSt(x);return st==null||st==="dia"||(st==="atrasado"&&!DIA_RIGOROSO)});
+}
 const noPrazo=e=>{const t=tEv(e);if(t==null)return null;
   if(e.item==="encontro")return encSt(e)==="dia";
-  const ms=new Date(t).getTime(),ini=wIni(e.semana).getTime()+3*36e5;return ms>=ini&&ms<ini+7*864e5};
+  if(/_dia$/.test(e.item)){const st=diaSt(e);return st==="dia"||(st==="atrasado"&&!DIA_RIGOROSO)}
+  const ms=new Date(t).getTime(),ini=wIni(e.semana).getTime()+3*36e5;return ms>=ini&&ms<ini+7*864e5&&cronoOk(e)};
 // situação do lançamento: [texto, classe]
 function sit(e){
   if(!e)return["Sem registro","n"];
-  if(/_dia$/.test(e.item))return[e.marcado?"Check do dia":"Check desmarcado",e.marcado?"n":"r"];
+  if(/_dia$/.test(e.item)){if(!e.marcado)return["Check desmarcado","r"];const st=diaSt(e);
+    return st==="dia"?["No dia do cronograma","g"]:st==="adiantado"?["Adiantado (fora do cronograma)","r"]:st==="atrasado"?[DIA_RIGOROSO?"Atrasado (fora do cronograma)":"Atrasado","y"]:["Sem horário","n"]}
   const ctl=CTRL.includes(e.semana),k=ctl?" · controle":"";
   if(!e.marcado)return[ctl?"Removido":"Desfeito","r"];
   const np=noPrazo(e);
@@ -603,6 +622,7 @@ function sit(e){
     if(st==="dia")return["No dia do encontro"+ap+k,ap?"y":ctl?"l":"g"];
     return[(st==="antes"?"Antes do encontro":"Depois do encontro")+ap+k,"r"]}
   if(ap)return[np?"No prazo ≈":"Fora da semana ≈","y"];
+  if(DIARIO.includes(e.item)&&!cronoOk(e))return["Fora do cronograma diário","r"];
   return np?["No prazo"+k,ctl?"l":"g"]:["Fora da semana"+k,"r"];
 }
 
@@ -766,13 +786,14 @@ function cardDias(a,w,editavel){
   const it=a[3],ds=diasS(me,w,it),n=[...ds].filter(c=>c==="1").length,ok=mk(me,w)[ACT.indexOf(a)]==="1",leg=diasLeg(me,w,it)||(ok&&n<7);
   let ult=null;for(const x of ev)if(x.participante===me&&x.semana===w&&x.item===it+"_dia"&&x.marcado&&(!ult||x.id>ult.id))ult=x;
   const ce=ev.filter(x=>x.participante===me&&x.semana===w&&x.item===it+"_dia");
-  const quandoDia=k=>{let e=null;for(const x of ce)if(x.dia===k&&(!e||x.id>e.id))e=x;return e&&e.marcado&&e.criado_em?fmtD(e.criado_em,{day:"2-digit",month:"2-digit"}):""};
+  const ultDia=k=>{let e=null;for(const x of ce)if(x.dia===k&&(!e||x.id>e.id))e=x;return e};
   return `<div class="act daily ${a[2]} ${ok?"done":""} ${editavel?"":"ro"}"><div class="dtop"><span class="bub">${ok?"✓":a[0]}</span><span class="tx">${a[1]}
       <small class="when">${leg?"✓ concluída antes do check diário":ok?"✓ 7 de 7 dias · concluída":`${n} de 7 dias · complete os 7 para ganhar +2,5`}</small></span><span class="pt">${ok?"+2,5 🌱":n+"/7"}</span></div>
     <div class="dbar"><i style="width:${n/7*100}%"></i></div>
-    <div class="dias">${[1,2,3,4,5,6,7].map(k=>{const on=ds[k-1]==="1",q=quandoDia(k);return `<button class="dchk ${on?"on":""}" ${editavel?`data-dia="${k}" data-dit="${it}"`:"disabled"} aria-pressed="${on}"><span>Dia ${k}</span><b>${on?"✓":""}</b>${q?`<small>${q}</small>`:""}</button>`}).join("")}</div>
+    <div class="dias">${[1,2,3,4,5,6,7].map(k=>{const on=ds[k-1]==="1",ek=ultDia(k),st=on&&ek?diaSt(ek):null,hojeK=diaBR(Date.now())===diaData(w,k);return `<button class="dchk ${on?"on":""} ${st==="adiantado"||(st==="atrasado"&&DIA_RIGOROSO)?"adi":st==="atrasado"?"atr":""} ${hojeK?"hoje":""}" ${editavel?`data-dia="${k}" data-dit="${it}"`:"disabled"} aria-pressed="${on}" title="${ek&&ek.criado_em&&on?"Marcado "+dataH(ek.criado_em):"Dia "+k+" do cronograma: "+diaLbl(w,k)}"><span>Dia ${k}</span><b>${on?"✓":""}</b><small>${dm(new Date(diaData(w,k)+"T12:00:00Z"))}</small></button>`}).join("")}</div>
+    ${[1,2,3,4,5,6,7].some(k=>ds[k-1]==="1"&&ultDia(k)&&diaSt(ultDia(k))==="adiantado")?`<div class="dult"><span class="late">⚠️ Há dia marcado antes da data do cronograma. Assim a atividade não conta para o ganhador da semana.</span></div>`:""}
     ${ult&&ult.criado_em?`<div class="mu dult">Último check: Dia ${ult.dia} · ${dataH(ult.criado_em)}</div>`:""}
-    ${!ok&&editavel?`<div class="mu dult">Menos de 7 de 7 = 0 ponto nesta atividade.</div>`:""}</div>`;
+    ${!ok&&editavel?`<div class="mu dult">Marque cada dia na data do cronograma. Menos de 7 de 7 = 0 ponto nesta atividade.</div>`:""}</div>`;
 }
 function marcarDia(it,k,marcar){
   const w=wk,before=pts(me,w),old=get(me),d={...old},ds=diasS(me,w,it).split("");
@@ -948,7 +969,11 @@ function renderAluna(){
     lancar(ACT[i][3],marcar)});
   document.querySelectorAll("button.act[data-c]").forEach(c=>c.onclick=()=>lancar("complementar",!comp(me,wk)));
   document.querySelectorAll("button.act[data-late]").forEach(b=>b.onclick=()=>lancarEncontroAtrasado(+b.dataset.late));
-  document.querySelectorAll("button.dchk[data-dia]").forEach(b=>b.onclick=()=>{const it=b.dataset.dit,k=+b.dataset.dia;marcarDia(it,k,diasS(me,wk,it)[k-1]!=="1")});
+  document.querySelectorAll("button.dchk[data-dia]").forEach(b=>b.onclick=()=>{const it=b.dataset.dit,k=+b.dataset.dia,marcar=diasS(me,wk,it)[k-1]!=="1";
+    if(marcar){const hj=diaBR(Date.now()),dd=diaData(wk,k);
+      if(hj<dd&&!confirm(`O Dia ${k} do cronograma é ${diaLbl(wk,k)}.\n\nMarcar antes do dia fica FORA DO CRONOGRAMA, e a atividade não conta para o ganhador da semana.\n\nMarcar mesmo assim?`))return;
+      if(DIA_RIGOROSO&&hj>dd&&!confirm(`O Dia ${k} do cronograma foi ${diaLbl(wk,k)}. Marcar hoje fica FORA DO CRONOGRAMA. Marcar mesmo assim?`))return}
+    marcarDia(it,k,marcar)});
 }
 
 function confetti(){
@@ -1018,26 +1043,28 @@ function renderLider(){
 // Para cada pessoa na semana: pontos lançados no prazo e quando completou.
 // O horário de conclusão é comparado em relação ao DIA DO ENCONTRO da própria turma,
 // para a turma de sábado não parecer "na frente" só porque o encontro dela acontece antes.
+// Critério de classificação da semana:
+//  1) maior pontuação entre os lançamentos feitos dentro do prazo:
+//     - encontro ao vivo lançado no mesmo dia do encontro da turma
+//     - aulas gravadas: dia e horário do lançamento, dentro da semana
+//     - leitura bíblica e atividade proposta concluídas até o 7º dia, respeitando o cronograma diário
+//  2) empate: horário de conclusão (aulas, leitura e atividade) — vence quem finalizou primeiro
+//  3) maior pontuação total  4) ordem alfabética
+const CONSID=["aulas","leitura","atividade"];
 function concl(id,w){
   const c=contrib(id,w);if(!c.length)return null;
   let t=-Infinity,aprox=false,sem=false,np=0,fora=0;
   for(const x of c){const v=noPrazo(x.e);
     if(v==null){sem=true;continue}
-    if(v){np++;t=Math.max(t,new Date(tEv(x.e)).getTime());if(x.e&&!x.e.horario_exato&&!isCtrl(w))aprox=true}else fora++}
-  const tt=t===-Infinity?null:t,ini=encIni(TURMA[id],w);
-  return{t:tt,aprox,sem,fora,pp:Math.min(10,np*PT),rel:tt==null||ini==null?null:tt-ini};
+    if(v){np++;if(CONSID.includes(x.it)){t=Math.max(t,new Date(tEv(x.e)).getTime());if(x.e&&!x.e.horario_exato&&!isCtrl(w))aprox=true}}else fora++}
+  return{t:t===-Infinity?null:t,aprox,sem,fora,pp:Math.min(10,np*PT)};
 }
-// Critério: 1) maior pontuação lançada no prazo (encontro ao vivo lançado no dia do encontro)
-//           2) empate: quem completou mais cedo em relação ao dia do encontro da própria turma
-//           3) maior pontuação total na semana  4) ordem alfabética
-const aK=c=>c&&c.rel!=null?c.rel:Infinity;
+const aK=c=>c&&c.t!=null?c.t:Infinity;
 function classif(w,L){
   return (L||fil()).map(s=>{const c=concl(s.id,w);return{s,p:pts(s.id,w),pp:c?c.pp:0,c}}).filter(x=>x.p>0)
     .sort((a,b)=>b.pp-a.pp||(aK(a.c)===aK(b.c)?0:aK(a.c)<aK(b.c)?-1:1)||b.p-a.p||a.s.n.localeCompare(b.s.n));
 }
-const durTxt=ms=>{const h=Math.floor(ms/36e5),d=Math.floor(h/24),hh=h%24,m=Math.floor(ms%36e5/6e4);return d?d+"d "+hh+"h":h?h+"h "+String(m).padStart(2,"0")+"min":m+"min"};
-const relTxt=ms=>ms==null?"":ms<0?durTxt(-ms)+" antes do dia do encontro":ms<864e5?"no dia do encontro":durTxt(ms-864e5)+" depois do dia do encontro";
-const conclTxt=c=>!c?"":c.t==null?"horário não registrado":(c.aprox?"≈ ":"")+dataH(c.t)+" · "+relTxt(c.rel);
+const conclTxt=c=>!c?"":c.t==null?"horário não registrado":(c.aprox?"≈ ":"")+"concluiu "+dataH(c.t);
 const wStatus=w=>{const sa=semanaAtual();return w<sa?"fim":w===sa?"andamento":"futura"};
 function destaque(w){
   if(VENC_MANUAL[w]){const g=ST.find(x=>x.id===VENC_MANUAL[w]);if(g){const p=pts(g.id,w);
@@ -1064,7 +1091,7 @@ function destaque(w){
       <div class="dstats"><span><b>${fmt(g.pp)}</b>/10 no prazo</span><span>📅 Encontro da turma: ${encLbl(g.s.t,w)}</span><span>⏱ ${g.c&&g.c.t!=null?(g.pp===10?"Completou ":"Último lançamento ")+conclTxt(g.c):"Horário não registrado"}</span></div>
       <div class="dprize">🎁 ${PR[w-1]}</div></div>
     ${pod?`<div class="dpods">${pod}</div>`:""}
-    <div class="dcrit">📏 Critério: 1) maior pontuação <b>no prazo</b>: o “encontro ao vivo” só vale se lançado <b>no dia do encontro da turma</b> (${encLbl("Sábado",w)} para sábado, ${encLbl("Segunda",w)} para segunda); antes ou depois fica fora do prazo. 2) No empate, vence quem completou <b>mais cedo em relação ao dia do encontro da própria turma</b>, assim as duas turmas competem em pé de igualdade.${empatados>1?` ${empatados} pessoas empataram com ${fmt(g.pp)}; o horário decidiu.`:""} Considera ${turma}.</div>
+    <div class="dcrit">📏 Critério: 1) maior pontuação entre quem concluiu <b>dentro do prazo</b>: encontro ao vivo lançado <b>no mesmo dia</b> (${encLbl("Sábado",w)} sábado · ${encLbl("Segunda",w)} segunda); aulas gravadas pelo dia e horário de lançamento; leitura bíblica e atividade proposta concluídas até o <b>7º dia</b> (${diaLbl(w,7)}), respeitando o cronograma diário. 2) No empate, vence quem <b>finalizou primeiro</b> (horário de conclusão das aulas, leitura e atividade).${empatados>1?` ${empatados} pessoas empataram com ${fmt(g.pp)}; o horário decidiu.`:""} Considera ${turma}.</div>
     ${incerto?`<div class="dwarn">⚠️ O desempate usou horário aproximado ou não registrado (dados de antes do novo sistema). Vale conferir.</div>`:""}
     <button class="pill dcopy" data-copy="${w}">📋 Copiar texto para o WhatsApp</button></div>`;
 }
@@ -1198,7 +1225,7 @@ function vR(){
   <div class="card"><div class="lbl">${rWk==="geral"?`Ranking geral · ${compLbl} · máx. ${MAXT}`:`Ranking da semana ${rWk} · ${wLbl(rWk)} · máx. 10`}</div><div class="h2">${rWk!=="geral"&&isCtrl(rWk)?"Semana de controle":"Classificação"}</div>${rWk!=="geral"&&VENC_MANUAL[rWk]?`<div class="prz butter">🏆 Ganhador(a) da semana definido(a) pela liderança: <b>${(ST.find(x=>x.id===VENC_MANUAL[rWk])||{}).n}</b></div>`:""}
   ${rWk!=="geral"&&isCtrl(rWk)?`<div class="dwarn" style="margin:8px 0">🕒 Semana de controle: os pontos somam no ranking geral; o ganhador da semana foi definido pela liderança.</div>`:""}
   <div class="prz ${rWk==="geral"?"butter":"peach"}">${rWk==="geral"?"🥇 1º lugar: 50% de desconto · 🥈 2º lugar: 50% para presentear alguém":"🎁 "+PR[rWk-1]}</div>
-  <div class="mu" style="margin-bottom:6px">${rWk==="geral"?"":`Ordem: maior pontuação <b>no prazo</b> (encontro ao vivo lançado no dia: sáb ${encLbl("Sábado",rWk)} · seg ${encLbl("Segunda",rWk)}); no empate, quem completou mais cedo em relação ao dia do encontro da própria turma (⏱). `}Toque em um nome para ver os lançamentos que formam a pontuação.</div><table><tr><th></th><th>Aluno</th><th class="n">Sementes</th></tr>`;
+  <div class="mu" style="margin-bottom:6px">${rWk==="geral"?"":`Ordem: maior pontuação <b>dentro do prazo</b> (encontro ao vivo no mesmo dia: sáb ${encLbl("Sábado",rWk)} · seg ${encLbl("Segunda",rWk)}; leitura e atividade até o 7º dia, ${diaLbl(rWk,7)}, respeitando o cronograma diário); no empate, quem <b>finalizou primeiro</b> (⏱ conclusão das aulas, leitura e atividade). `}Toque em um nome para ver os lançamentos que formam a pontuação.</div><table><tr><th></th><th>Aluno</th><th class="n">Sementes</th></tr>`;
   let pos=0,last=null;
   h+=rows.map((r,i)=>{if(rWk!=="geral"){pos=r.p>0?i+1:rows.filter(x=>x.p>0).length+1;last=r.p}else if(r.p!==last){pos=i+1;last=r.p}const top=r.p>0&&pos<=3&&!(rWk!=="geral"&&isCtrl(rWk));const m=top?["🥇","🥈","🥉"][pos-1]:pos+"º";
     let t=`<tr class="${top?"p"+pos:""} clk" data-ro="${r.s.id}"><td class="pos">${m}</td><td><div class="who">${av(r.s)}<span>${r.s.n}<br><span class="mu">${r.s.t}${rWk!=="geral"&&r.c?" · ⏱ "+conclTxt(r.c):""}${rWk!=="geral"&&r.c&&r.c.fora?` · <span class="late">${r.c.fora} fora do prazo</span>`:""}</span></span></div></td><td class="n"><b class="serif" style="font-size:18px;font-weight:600">${fmt(rWk!=="geral"&&r.pp!=null?r.pp:r.p)}</b>${rWk!=="geral"&&r.pp!=null&&r.p>r.pp?`<br><span class="mu" style="font-size:11px">${fmt(r.p)} no total</span>`:""} <span class="mu">${rOpen===r.s.id?"▴":"▾"}</span></td></tr>`;
